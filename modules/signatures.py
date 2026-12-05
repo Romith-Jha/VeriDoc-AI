@@ -7,14 +7,18 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.exceptions import InvalidSignature
 
 
+# Key storage configuration
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 KEY_DIR = os.path.join(BASE_DIR, "keys")
 
 PRIVATE_KEY_PATH = os.path.join(KEY_DIR, "private_key.pem")
 PUBLIC_KEY_PATH = os.path.join(KEY_DIR, "public_key.pem")
 
 
+# Generate RSA key pair
 def generate_keys():
+
     os.makedirs(KEY_DIR, exist_ok=True)
 
     private_key = rsa.generate_private_key(
@@ -24,6 +28,7 @@ def generate_keys():
 
     public_key = private_key.public_key()
 
+    # Save private key
     with open(PRIVATE_KEY_PATH, "wb") as file:
         file.write(
             private_key.private_bytes(
@@ -33,6 +38,7 @@ def generate_keys():
             )
         )
 
+    # Save public key
     with open(PUBLIC_KEY_PATH, "wb") as file:
         file.write(
             public_key.public_bytes(
@@ -42,34 +48,26 @@ def generate_keys():
         )
 
 
+# Load private key
 def load_private_key():
-    key_data = os.getenv("RSA_PRIVATE_KEY_B64")
 
-    if key_data:
-        key_bytes = base64.b64decode(key_data, validate=True)
-    else:
-        with open(PRIVATE_KEY_PATH, "rb") as file:
-            key_bytes = file.read()
-
-    return serialization.load_pem_private_key(
-        key_bytes,
-        password=None
-    )
+    with open(PRIVATE_KEY_PATH, "rb") as file:
+        return serialization.load_pem_private_key(
+            file.read(),
+            password=None
+        )
 
 
+# Load public key
 def load_public_key():
-    key_data = os.getenv("RSA_PUBLIC_KEY_B64")
 
-    if key_data:
-        key_bytes = base64.b64decode(key_data, validate=True)
-    else:
-        with open(PUBLIC_KEY_PATH, "rb") as file:
-            key_bytes = file.read()
-
-    return serialization.load_pem_public_key(key_bytes)
+    with open(PUBLIC_KEY_PATH, "rb") as file:
+        return serialization.load_pem_public_key(file.read())
 
 
+# Sign verification data
 def sign_data(data):
+
     private_key = load_private_key()
 
     signature = private_key.sign(
@@ -84,7 +82,9 @@ def sign_data(data):
     return base64.b64encode(signature).decode("utf-8")
 
 
+# Verify digital signature
 def verify_signature(data, signature):
+
     public_key = load_public_key()
 
     try:

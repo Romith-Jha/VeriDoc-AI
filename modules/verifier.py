@@ -5,8 +5,7 @@ from modules.signatures import verify_signature
 from modules.qr_handler import read_qr
 from modules.issuer import create_verification_payload
 from models import get_document_by_id
-from modules.text_extractor import extract_text, extract_text_ocr
-from modules.semantic_comparator import compare_documents
+from modules.forensics import compare_documents
 
 
 def verify_document(pdf_path, qr_image_path):
@@ -68,41 +67,30 @@ def verify_document(pdf_path, qr_image_path):
             "hash_matches": True
         }
 
-    # 7. Extract submitted document text
-    submitted_text = extract_text(pdf_path)
+    # 7. OCR the submitted file and compare it with the signed text
+    result = compare_documents(original["extracted_text"], pdf_path)
 
-    if not submitted_text:
-        submitted_text = extract_text_ocr(pdf_path)
+    status, message = {
+        "TAMPERED": ("ALTERED", "Substantive document differences were detected."),
+        "AUTHENTIC": ("CONTENT_MATCH_FILE_CHANGED",
+                      "No meaningful text change was found, but the file itself has changed."),
+    }.get(result["status"], ("INCONCLUSIVE",
+                             result.get("message", "Could not compare the documents.")))
 
-    if not submitted_text:
-        return {
-            "status": "INCONCLUSIVE",
-            "message": "Could not extract text for comparison.",
-            "document_id": document_id,
-            "signature_valid": True,
-            "hash_matches": False
-        }
+    changes = [{
+        "field": c["field"],
+        "original": c["original"],
+        "submitted": c["tampered"],
+        "severity": c["risk_level"],
+        "explanation": c["reason"],
+    } for c in result["changes"]]
 
-    # 8. Perform semantic comparison
-    semantic_result = compare_documents(
-        original["extracted_text"],
-        submitted_text
-    )
-
-    # 9. Determine overall result
-    semantic_status = semantic_result.get("overall_status")
-
-    if semantic_status == "MISMATCH":
-        status = "ALTERED"
-        message = "Substantive document differences were detected."
-
-    elif semantic_status == "MATCH":
-        status = "CONTENT_MATCH_FILE_CHANGED"
-        message = "Document content appears to match, but the file itself has changed."
-
-    else:
-        status = "INCONCLUSIVE"
-        message = "Could not determine whether the document content matches."
+    summary = message
+    if changes:
+        summary = "; ".join(
+            f'{c["field"]}: "{c["original"]}" became "{c["submitted"]}"' for c in changes)
+    method = {"gemini": "Gemini", "rules": "built-in rules"}.get(result["method"], "text matching")
+    summary += f' (Text similarity {result["similarity"]}%, checked with {method}.)'
 
     return {
         "status": status,
@@ -110,5 +98,6 @@ def verify_document(pdf_path, qr_image_path):
         "document_id": document_id,
         "signature_valid": True,
         "hash_matches": False,
-        "semantic_analysis": semantic_result
+        "suspect_text": result["suspect_text"],
+        "semantic_analysis": {"summary": summary, "changes": changes},
     }

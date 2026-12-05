@@ -1,58 +1,45 @@
-
 import os
-import psycopg2
-from psycopg2.extras import RealDictCursor
+import sqlite3
 
-
-DATABASE_URL = os.getenv("DATABASE_URL")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE_DIR = os.path.join(BASE_DIR, "database")
+DATABASE = os.path.join(DATABASE_DIR, "veridoc.db")
 
 
 def get_db_connection():
-    if not DATABASE_URL:
-        raise ValueError("DATABASE_URL environment variable is missing.")
-
-    return psycopg2.connect(
-        DATABASE_URL,
-        cursor_factory=RealDictCursor,
-        sslmode="require"
-    )
+    os.makedirs(DATABASE_DIR, exist_ok=True)
+    conn = sqlite3.connect(DATABASE)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
 def initialize_database():
+    os.makedirs(DATABASE_DIR, exist_ok=True)
     conn = get_db_connection()
-
     try:
-        with conn.cursor() as cursor:
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS documents (
-                    id BIGSERIAL PRIMARY KEY,
-                    document_id TEXT UNIQUE NOT NULL,
-                    original_filename TEXT NOT NULL,
-                    file_hash TEXT NOT NULL,
-                    extracted_text TEXT NOT NULL,
-                    digital_signature TEXT NOT NULL,
-                    signature_algorithm TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
-
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS verification_history (
-                    id BIGSERIAL PRIMARY KEY,
-                    filename TEXT NOT NULL,
-                    document_id TEXT,
-                    status TEXT NOT NULL,
-                    severity TEXT NOT NULL,
-                    sha256_actual TEXT,
-                    checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
-
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id TEXT UNIQUE NOT NULL,
+                original_filename TEXT NOT NULL,
+                file_hash TEXT NOT NULL,
+                extracted_text TEXT NOT NULL,
+                digital_signature TEXT NOT NULL,
+                signature_algorithm TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS verification_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                document_id TEXT,
+                status TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                sha256_actual TEXT,
+                checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         conn.commit()
-
-    except Exception:
-        conn.rollback()
-        raise
-
     finally:
         conn.close()
