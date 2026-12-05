@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pymupdf
+from PIL import Image
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.utils import secure_filename
 
@@ -50,6 +51,21 @@ def _is_valid_pdf(path):
         return False
 
 
+def _extension(name):
+    return os.path.splitext(name)[1].lower()
+
+
+def _is_valid_document(path):
+    if path.endswith(".pdf"):
+        return _is_valid_pdf(path)
+    try:
+        with Image.open(path) as image:
+            image.verify()
+        return True
+    except Exception:
+        return False
+
+
 def _issue_response(result):
     qr_path = result.get("qr_path")
     if not qr_path:
@@ -85,22 +101,22 @@ def issue():
     # Accept the frontend's "file" field and the older backend's "document" field.
     uploaded = request.files.get("file") or request.files.get("document")
     if uploaded is None:
-        return jsonify({"error": "Upload a PDF using the 'file' field."}), 400
+        return jsonify({"error": "Upload a PDF or image using the 'file' field."}), 400
 
     if not uploaded.filename:
         return jsonify({"error": "No file selected."}), 400
 
     if not allowed_file(uploaded.filename):
-        return jsonify({"error": "Only PDF files are allowed."}), 400
+        return jsonify({"error": "Only PDF, PNG or JPG files are allowed."}), 400
 
     safe_name = secure_filename(uploaded.filename)
     if not safe_name:
         return jsonify({"error": "Invalid filename."}), 400
 
-    saved_path = _save_upload(uploaded, ".pdf")
+    saved_path = _save_upload(uploaded, _extension(uploaded.filename))
     try:
-        if not _is_valid_pdf(saved_path):
-            return jsonify({"error": "The uploaded file is not a valid, readable PDF."}), 400
+        if not _is_valid_document(saved_path):
+            return jsonify({"error": "The uploaded file is not a readable PDF or image."}), 400
 
         result = issue_document(saved_path, safe_name)
         return jsonify(_issue_response(result)), 201
@@ -124,11 +140,11 @@ def verify():
 
     if document_file is None or qr_file is None:
         return jsonify({
-            "error": "Upload both the PDF ('file') and its QR image ('qr_code')."
+            "error": "Upload both the document ('file') and its QR image ('qr_code')."
         }), 400
 
     if not document_file.filename or not allowed_file(document_file.filename):
-        return jsonify({"error": "Only PDF documents are allowed."}), 400
+        return jsonify({"error": "Only PDF, PNG or JPG documents are allowed."}), 400
 
     if not qr_file.filename:
         return jsonify({"error": "Select the QR image."}), 400
@@ -137,12 +153,12 @@ def verify():
     if qr_extension not in {".png", ".jpg", ".jpeg", ".bmp", ".webp"}:
         return jsonify({"error": "QR code must be a PNG, JPG, JPEG, BMP or WEBP image."}), 400
 
-    document_path = _save_upload(document_file, ".pdf")
+    document_path = _save_upload(document_file, _extension(document_file.filename))
     qr_path = _save_upload(qr_file, qr_extension)
 
     try:
-        if not _is_valid_pdf(document_path):
-            return jsonify({"error": "The uploaded document is not a valid, readable PDF."}), 400
+        if not _is_valid_document(document_path):
+            return jsonify({"error": "The uploaded document is not a readable PDF or image."}), 400
 
         result = verify_document(document_path, qr_path)
         actual_hash = calculate_hash(document_path)
@@ -159,7 +175,7 @@ def verify():
         semantic = result.get("semantic_analysis") or {}
         changes = semantic.get("changes") or []
 
-        severity_map = {"HIGH": "Critical", "MEDIUM": "Medium", "LOW": "Low"}
+        severity_map = {"CRITICAL": "Critical", "HIGH": "Critical", "MEDIUM": "Medium", "LOW": "Low"}
         severities = [severity_map.get(str(change.get("severity", "")).upper(), "Low")
                       for change in changes]
         severity = (
@@ -184,13 +200,8 @@ def verify():
                 original_text = record.get("extracted_text", "")
                 expected_hash = record.get("file_hash", "")
 
-        from modules.text_extractor import extract_text, extract_text_ocr
-        suspect_text = extract_text(document_path)
-        if not suspect_text:
-            try:
-                suspect_text = extract_text_ocr(document_path)
-            except Exception:
-                suspect_text = ""
+        suspect_text = result.get("suspect_text") or (
+            original_text if result.get("hash_matches") else "")
 
         diffs = []
         for change in changes:
@@ -203,7 +214,7 @@ def verify():
             })
 
         summary = result.get("message") or semantic.get("summary") or "Verification completed."
-        if semantic.get("summary") and result.get("status") in {"ALTERED", "CONTENT_MATCH_FILE_CHANGED"}:
+        if semantic.get("summary") and result.get("status") in {"ALTERED", "CONTENT_MATCH_FILE_CHANGED", "INCONCLUSIVE"}:
             summary = semantic["summary"]
 
         response = {

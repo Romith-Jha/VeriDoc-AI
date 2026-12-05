@@ -239,8 +239,8 @@ header a:focus-visible,header button:focus-visible{outline-color:var(--ink)}
     <div class="card">
       <h2>Upload the original</h2>
       <div class="drop" id="dropIssue" tabindex="0" role="button" aria-label="Choose a file to issue"><b>Drop a PDF or image here</b><br>or click to browse</div>
-      <input type="file" id="fileIssue" hidden accept=".pdf,.png,.jpg,.jpeg,.txt">
-      <div class="row"><button class="btn ghost" id="sampleIssue">Use sample certificate</button><span id="issueName" class="msg" style="margin:0"></span></div>
+      <input type="file" id="fileIssue" hidden accept=".pdf,.png,.jpg,.jpeg">
+      <div class="row"><button class="btn ghost" id="sampleIssue" hidden>Use sample certificate</button><span id="issueName" class="msg" style="margin:0"></span></div>
       <div class="row"><button class="btn" id="issueBtn">Issue and sign</button></div>
       <div class="msg" id="issueMsg"></div>
     </div>
@@ -253,10 +253,12 @@ header a:focus-visible,header button:focus-visible{outline-color:var(--ink)}
 <section id="verifyTab" hidden>
   <div class="card">
     <h2>Upload the document to check</h2>
-    <div class="drop" id="dropVerify" tabindex="0" role="button" aria-label="Choose a file to verify"><b>Drop a suspect PDF or image here</b><br>or click to browse</div>
-    <input type="file" id="fileVerify" hidden accept=".pdf,.png,.jpg,.jpeg,.txt">
-    <div class="row"><span class="msg" style="margin:0">Try a sample:</span>
-      <button class="btn ghost" data-s="auth">Authentic</button><button class="btn ghost" data-s="forgedA">Forged: grade and date</button><button class="btn ghost" data-s="forgedB">Forged: issuer and duration</button></div>
+    <div class="drop" id="dropVerify" tabindex="0" role="button" aria-label="Choose a file to verify"><b>Drop the suspect PDF or image here</b><br>or click to browse</div>
+    <input type="file" id="fileVerify" hidden accept=".pdf,.png,.jpg,.jpeg">
+    <div class="row"><button class="btn ghost" id="pickQr">Choose QR image</button><span id="qrName" class="msg" style="margin:0">No QR image selected</span></div>
+    <input type="file" id="fileQr" hidden accept=".png,.jpg,.jpeg,.bmp,.webp">
+    <div class="row"><span id="pdfName" class="msg" style="margin:0">No document selected</span></div>
+    <div class="row"><button class="btn" id="verifyBtn">Verify document</button></div>
     <div class="msg" id="verifyMsg"></div>
   </div>
   <div id="result"></div>
@@ -354,20 +356,15 @@ const SAMPLES = {
 const sampleFile = k => new File([SAMPLES[k]], `${k}-certificate.txt`, {type:"text/plain"});
 
 /* ---------- API with demo fallback ---------- */
-async function api(path, file){
-  if (!st.mock) {
-    try {
-      const opt = file ? {method:"POST", body:(()=>{const f=new FormData();f.append("file",file);return f})()} : {};
-      const r = await fetch(API_BASE + path, opt);
-      if (!API_BASE && [404,405,501].includes(r.status)) throw new TypeError("No backend");
-      if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error || "Server error " + r.status);
-      return await r.json();
-    } catch (e) {
-      if (!(e instanceof TypeError)) throw e;
-      st.mock = true; $("#mode").textContent = "Demo mode (backend not reachable)";
-    }
-  }
-  return mock(path, file);
+async function api(path, file, qr){
+  let opt = {};
+  if (file) { const f = new FormData(); f.append("file", file); if (qr) f.append("qr_code", qr); opt = {method:"POST", body:f}; }
+  let r;
+  try { r = await fetch(API_BASE + path, opt); }
+  catch { throw new Error("Backend not reachable. Run app.py and open http://127.0.0.1:5000"); }
+  const data = await r.json().catch(() => null);
+  if (!r.ok || !data) throw new Error((data && data.error) || "Server error " + r.status + ". Open the page at http://127.0.0.1:5000");
+  return data;
 }
 async function sha(file){
   try { const h = await crypto.subtle.digest("SHA-256", await file.arrayBuffer()); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2,"0")).join(""); }
@@ -524,8 +521,10 @@ function findings(r, seen){
 }
 
 /* ---------- Verify ---------- */
-dropzone($("#dropVerify"), $("#fileVerify"), verify);
-document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => verify(sampleFile(b.dataset.s)));
+dropzone($("#dropVerify"), $("#fileVerify"), f => { st.verifyFile = f; $("#pdfName").textContent = f.name; $("#verifyMsg").textContent = ""; });
+$("#pickQr").onclick = () => $("#fileQr").click();
+$("#fileQr").onchange = e => { st.qrFile = e.target.files[0] || null; $("#qrName").textContent = st.qrFile ? st.qrFile.name : "No QR image selected"; $("#verifyMsg").textContent = ""; };
+$("#verifyBtn").onclick = () => verify(st.verifyFile);
 
 const lineMarkup = (text, other, cls) => {
   const o = parse(other);
@@ -535,9 +534,10 @@ const lineMarkup = (text, other, cls) => {
 };
 async function verify(file){
   if (!file) { const w = $("#verifyMsg"); w.className = "msg err"; w.textContent = NOFILE; return; }
+  if (!st.qrFile) { const w = $("#verifyMsg"); w.className = "msg err"; w.textContent = "Please upload the QR image too."; return; }
   const m = $("#verifyMsg"); m.className = "msg"; m.textContent = `Checking ${file.name}…`; $("#result").innerHTML = "";
   try {
-    const r = await api("/verify", file);
+    const r = await api("/verify", file, st.qrFile);
     if (!r || !r.status) throw new Error("The server returned an unexpected result. Try again.");
     r.diffs = r.diffs || [];
     const hk = r.sha256_actual || file.name + file.size, seen = st.seen[hk];

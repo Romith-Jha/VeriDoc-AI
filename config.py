@@ -8,8 +8,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 # Gemini API configuration
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-if not GEMINI_API_KEY:
-    raise ValueError("GEMINI_API_KEY not found in .env file.")
+# Optional: without a key, forensics.py falls back to its built-in rules.
 
 
 
@@ -18,7 +17,7 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
 
 MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB
 
-ALLOWED_EXTENSIONS = {"pdf"}
+ALLOWED_EXTENSIONS = {"pdf", "png", "jpg", "jpeg"}
 
 
 def allowed_file(filename):
